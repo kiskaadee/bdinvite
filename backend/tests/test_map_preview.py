@@ -9,8 +9,7 @@ from app.services.map_preview import (
     is_google_maps_host,
     validate_google_maps_url_format,
 )
-
-ADMIN_HEADERS = {"Remote-User": "kiskaadee"}
+from tests.conftest import login_client
 
 
 def test_is_google_maps_host():
@@ -30,7 +29,9 @@ def test_is_google_maps_host():
 
 def test_validate_google_maps_url_format():
     validate_google_maps_url_format("https://maps.app.goo.gl/354784424357732")
-    validate_google_maps_url_format("https://www.google.com/maps/place/Fresco/@34.1,-118.2,17z")
+    validate_google_maps_url_format(
+        "https://www.google.com/maps/place/Fresco/@34.1,-118.2,17z"
+    )
     validate_google_maps_url_format("https://maps.google.com/?q=34.1,-118.2")
 
     with pytest.raises(ValueError, match="no puede estar vacía"):
@@ -45,23 +46,33 @@ def test_validate_google_maps_url_format():
 
 def test_extract_coordinates_from_text():
     # 1. @lat,lng
-    coords = extract_coordinates_from_text("https://google.com/maps/place/Venue/@34.143245,-118.255132,17z")
+    coords = extract_coordinates_from_text(
+        "https://google.com/maps/place/Venue/@34.143245,-118.255132,17z"
+    )
     assert coords == (34.143245, -118.255132)
 
     # 2. !3dlat!4dlng
-    coords = extract_coordinates_from_text("https://google.com/maps/data=!4m6!3m5!1s0x0!8m2!3d4.6534!4d-74.0564")
+    coords = extract_coordinates_from_text(
+        "https://google.com/maps/data=!4m6!3m5!1s0x0!8m2!3d4.6534!4d-74.0564"
+    )
     assert coords == (4.6534, -74.0564)
 
     # 3. Query params: q=lat,lng
-    coords = extract_coordinates_from_text("https://maps.google.com/?q=34.1432,-118.2551")
+    coords = extract_coordinates_from_text(
+        "https://maps.google.com/?q=34.1432,-118.2551"
+    )
     assert coords == (34.1432, -118.2551)
 
     # 4. Query params: ll=lat,lng
-    coords = extract_coordinates_from_text("https://maps.google.com/maps?ll=34.1432,-118.2551&z=16")
+    coords = extract_coordinates_from_text(
+        "https://maps.google.com/maps?ll=34.1432,-118.2551&z=16"
+    )
     assert coords == (34.1432, -118.2551)
 
     # 5. Non-coordinate text
-    assert extract_coordinates_from_text("https://maps.google.com/?q=Eiffel+Tower") is None
+    assert (
+        extract_coordinates_from_text("https://maps.google.com/?q=Eiffel+Tower") is None
+    )
 
 
 def test_deg2num():
@@ -72,18 +83,23 @@ def test_deg2num():
 
 @patch("app.routes.admin.resolve_google_maps_coordinates")
 @patch("app.routes.admin.generate_map_preview_image")
-def test_admin_generate_map_preview_endpoint(mock_generate, mock_resolve, client, tmp_path):
+def test_admin_generate_map_preview_endpoint(
+    mock_generate, mock_resolve, client, tmp_path
+):
     mock_resolve.return_value = (34.1432, -118.2551, "https://resolved.url")
     mock_generate.return_value = tmp_path / "map_preview.png"
 
     # Test without auth -> 401
-    resp = client.post("/birthday/api/admin/map-preview/generate", json={"map_url": "https://maps.google.com/?q=34.1,-118.2"})
+    resp = client.post(
+        "/birthday/api/admin/map-preview/generate",
+        json={"map_url": "https://maps.google.com/?q=34.1,-118.2"},
+    )
     assert resp.status_code == 401
 
     # Test with auth -> 200
+    login_client(client)
     resp = client.post(
         "/birthday/api/admin/map-preview/generate",
-        headers=ADMIN_HEADERS,
         json={"map_url": "https://maps.google.com/?q=34.1,-118.2"},
     )
     assert resp.status_code == 200
@@ -91,25 +107,29 @@ def test_admin_generate_map_preview_endpoint(mock_generate, mock_resolve, client
     assert "/birthday/api/map-preview.png" in data["map_preview_url"]
     assert data["lat"] == 34.1432
     assert data["lng"] == -118.2551
-    mock_resolve.assert_called_once_with("https://maps.google.com/?q=34.1,-118.2", fallback_query=ANY)
+    mock_resolve.assert_called_once_with(
+        "https://maps.google.com/?q=34.1,-118.2", fallback_query=ANY
+    )
     mock_generate.assert_called_once_with(34.1432, -118.2551)
 
 
 @patch("app.routes.admin.resolve_google_maps_coordinates")
 @patch("app.routes.admin.generate_map_preview_image")
-def test_config_update_triggers_generator_only_when_map_url_changes(mock_generate, mock_resolve, client, tmp_path):
+def test_config_update_triggers_generator_only_when_map_url_changes(
+    mock_generate, mock_resolve, admin_client, tmp_path
+):
     mock_resolve.return_value = (34.1432, -118.2551, "https://resolved.url")
     mock_generate.return_value = tmp_path / "map_preview.png"
 
     # Get current config
-    current = client.get("/birthday/api/admin/config", headers=ADMIN_HEADERS).json()
+    current = admin_client.get("/birthday/api/admin/config").json()
     orig_map_url = current["map_url"]
     assert orig_map_url == "https://maps.google.com/?q=Fresco+Ristorante+Glendale+CA"
 
     # 1. Update config WITHOUT changing map_url -> generator NOT called
     update_payload = {**current}
     update_payload["honoree_name"] = "Updated Honoree"
-    resp = client.put("/birthday/api/admin/config", headers=ADMIN_HEADERS, json=update_payload)
+    resp = admin_client.put("/birthday/api/admin/config", json=update_payload)
     assert resp.status_code == 200
     assert resp.json()["honoree_name"] == "Updated Honoree"
     mock_resolve.assert_not_called()
@@ -117,19 +137,21 @@ def test_config_update_triggers_generator_only_when_map_url_changes(mock_generat
 
     # 2. Update config WITH new map_url -> generator CALLED
     update_payload["map_url"] = "https://maps.google.com/?q=34.1432,-118.2551"
-    resp = client.put("/birthday/api/admin/config", headers=ADMIN_HEADERS, json=update_payload)
+    resp = admin_client.put("/birthday/api/admin/config", json=update_payload)
     assert resp.status_code == 200
     assert resp.json()["map_url"] == "https://maps.google.com/?q=34.1432,-118.2551"
     assert resp.json()["map_preview_url"] == "/birthday/api/map-preview.png"
-    mock_resolve.assert_called_once_with("https://maps.google.com/?q=34.1432,-118.2551", fallback_query=ANY)
+    mock_resolve.assert_called_once_with(
+        "https://maps.google.com/?q=34.1432,-118.2551", fallback_query=ANY
+    )
     mock_generate.assert_called_once_with(34.1432, -118.2551)
 
 
-def test_config_update_rejects_invalid_map_url(client):
-    current = client.get("/birthday/api/admin/config", headers=ADMIN_HEADERS).json()
+def test_config_update_rejects_invalid_map_url(admin_client):
+    current = admin_client.get("/birthday/api/admin/config").json()
     bad_payload = {**current, "map_url": "https://invalid-non-google-url.com/something"}
 
-    resp = client.put("/birthday/api/admin/config", headers=ADMIN_HEADERS, json=bad_payload)
+    resp = admin_client.put("/birthday/api/admin/config", json=bad_payload)
     assert resp.status_code == 422
 
 

@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .database import Base, SessionLocal, engine
-from .routes import admin, config, rsvp
+from .routes import admin, auth, config, rsvp
 from .services.config import seed_default_config
 
 
@@ -31,8 +31,8 @@ app = FastAPI(
         "API REST para la invitación interactiva de cumpleaños con sistema RSVP.\n\n"
         "### Arquitectura de Seguridad\n"
         "- **Rutas Públicas (`/birthday/api/*`)**: Acceso abierto para los invitados.\n"
-        "- **Rutas Administrativas (`/birthday/api/admin/*`)**: Protegidas por **Authelia ForwardAuth** "
-        "a nivel de proxy inverso (Traefik). Cada endpoint valida de forma independiente la cabecera `Remote-User`."
+        "- **Rutas Administrativas (`/birthday/api/admin/*`)**: Protegidas por autenticación de sesión OIDC "
+        "y autorización basada en grupos (`bdinvite_admins`)."
     ),
     openapi_tags=[
         {
@@ -45,7 +45,7 @@ app = FastAPI(
         },
         {
             "name": "Admin",
-            "description": "Gestión de asistentes, descarga CSV y edición de contenido protegida por Authelia.",
+            "description": "Gestión de asistentes, descarga CSV y edición de contenido protegida por autenticación y grupo administrativo.",
         },
     ],
     lifespan=lifespan,
@@ -90,6 +90,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 # Register API routes with exact path prefixes per specification
 app.include_router(rsvp.router, prefix="/birthday/api")
 app.include_router(config.router, prefix="/birthday/api")
+app.include_router(auth.router, prefix="/birthday/api")
 app.include_router(admin.router, prefix="/birthday/api/admin")
 
 
@@ -114,6 +115,12 @@ async def get_map_preview():
 
 # Static files and SPA serving
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "..", "static")
+if not os.path.isdir(STATIC_DIR):
+    frontend_dist = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist")
+    )
+    if os.path.isdir(frontend_dist):
+        STATIC_DIR = frontend_dist
 ASSETS_DIR = os.path.join(STATIC_DIR, "assets")
 
 if os.path.isdir(ASSETS_DIR):
@@ -122,7 +129,9 @@ if os.path.isdir(ASSETS_DIR):
 
 @app.get("/birthday", include_in_schema=False)
 async def redirect_birthday_slash():
-    return RedirectResponse(url="/birthday/", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+    return RedirectResponse(
+        url="/birthday/", status_code=status.HTTP_307_TEMPORARY_REDIRECT
+    )
 
 
 @app.get("/birthday/", include_in_schema=False)
